@@ -1,7 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 use num_complex::Complex64;
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 /// A 2×2 complex matrix stored in row-major order.
 pub type Matrix2x2 = [[Complex64; 2]; 2];
@@ -180,10 +180,10 @@ pub fn depolarizing(p: f64) -> Vec<KrausOperator> {
 
 /// Spectral gap of the cycle graph Cₙ Laplacian.
 ///
-/// λ₁ = 2 - 2cos(2π/n)
+/// λ₁ = 2 − 2cos(2π/n)
 ///
-/// This is also the smallest nonzero eigenvalue of the n×n torus
-/// Laplacian Cₙ × Cₙ, since product graph eigenvalues are pairwise sums.
+/// This is also the smallest non-zero eigenvalue of the n×n discrete torus
+/// Laplacian Cₙ □ Cₙ, since product-graph eigenvalues are pairwise sums.
 ///
 /// # Panics
 ///
@@ -194,51 +194,62 @@ pub fn spectral_gap(n: usize) -> f64 {
     2.0 - 2.0 * (2.0 * PI / n as f64).cos()
 }
 
-/// Single-qubit dephasing with toroidal spectral-gap suppression.
-///
-/// The effective dephasing probability is reduced by:
+/// Phenomenological effective dephasing rate from a toroidal lattice
+/// spectral gap.
 ///
 /// ```text
-/// γ_eff = γ · λ₁ / (λ₁ + α)
+/// γ_eff = γ · λ₁(n) / (λ₁(n) + α)
 /// ```
 ///
-/// where λ₁ = 2 - 2cos(2π/n) is the spectral gap of Cₙ and
-/// α > 0 controls coupling strength.
+/// where λ₁(n) is the cycle-graph spectral gap. The mapping has the property
+/// γ_eff → 0 as λ₁ → 0 and γ_eff → γ as λ₁ → ∞.
 ///
-/// Larger `grid_n` → smaller spectral gap → stronger noise suppression.
+/// # Status
 ///
-/// | grid_n | noise reduction (α=1) |
-/// |--------|----------------------|
-/// | 4      | 1.5×                 |
-/// | 8      | 2.7×                 |
-/// | 12     | 4.7×                 |
-/// | 32     | 27×                  |
-///
-/// Reference: [Cormier 2026](https://doi.org/10.5281/zenodo.18516477)
+/// This mapping is **phenomenological**. It is offered as a parameterization
+/// for studying lattice-geometry-dependent dephasing, not as a derivation
+/// of dephasing rates from physical first principles. Use `alpha` as a
+/// tunable knob, not as a physically calibrated coupling.
 ///
 /// # Panics
 ///
-/// Panics if `gamma` not in `[0, 1]`, `grid_n < 2`, or `alpha <= 0`.
+/// Panics if `gamma` is not in `[0, 1]`, `grid_n < 2`, or `alpha <= 0.0`.
 #[must_use]
-pub fn toroidal_dephasing(gamma: f64, grid_n: usize, alpha: f64) -> Vec<KrausOperator> {
+pub fn effective_gamma(gamma: f64, grid_n: usize, alpha: f64) -> f64 {
     assert!((0.0..=1.0).contains(&gamma), "gamma must be in [0, 1], got {gamma}");
     assert!(grid_n >= 2, "grid_n must be >= 2, got {grid_n}");
     assert!(alpha > 0.0, "alpha must be positive, got {alpha}");
-
     let lambda1 = spectral_gap(grid_n);
-    let gamma_eff = gamma * lambda1 / (lambda1 + alpha);
+    gamma * lambda1 / (lambda1 + alpha)
+}
 
-    let zero = Complex64::new(0.0, 0.0);
-    let one = Complex64::new(1.0, 0.0);
-    let k0 = KrausOperator([
-        [one, zero],
-        [zero, Complex64::new((1.0 - gamma_eff).sqrt(), 0.0)],
-    ]);
-    let k1 = KrausOperator([
-        [zero, zero],
-        [zero, Complex64::new(gamma_eff.sqrt(), 0.0)],
-    ]);
-    vec![k0, k1]
+/// Single-qubit dephasing parameterized by a toroidal lattice spectral gap.
+///
+/// Returns the same Kraus operators as [`dephasing`] but with `gamma`
+/// replaced by [`effective_gamma`]`(gamma, grid_n, alpha)`. This function
+/// is a thin wrapper: it delegates the Kraus construction to [`dephasing`].
+///
+/// | grid_n | λ₁(n)   | γ_eff/γ (α=1) |
+/// |--------|---------|----------------|
+/// | 4      | 2.000   | 0.667          |
+/// | 6      | 1.000   | 0.500          |
+/// | 8      | 0.586   | 0.369          |
+/// | 12     | 0.268   | 0.211          |
+/// | 32     | 0.0383  | 0.0369         |
+///
+/// # Status
+///
+/// Phenomenological — see [`effective_gamma`] for the caveat. The
+/// spectral-gap-to-dephasing mapping does not correspond to any particular
+/// standard physical mechanism and should not be interpreted as a hardware
+/// prediction without independent justification.
+///
+/// # Panics
+///
+/// Panics if `gamma` is not in `[0, 1]`, `grid_n < 2`, or `alpha <= 0.0`.
+#[must_use]
+pub fn toroidal_dephasing(gamma: f64, grid_n: usize, alpha: f64) -> Vec<KrausOperator> {
+    dephasing(effective_gamma(gamma, grid_n, alpha))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -247,7 +258,7 @@ pub fn toroidal_dephasing(gamma: f64, grid_n: usize, alpha: f64) -> Vec<KrausOpe
 
 /// Hadamard gate.
 pub const HADAMARD: Matrix2x2 = {
-    let s = 0.707_106_781_186_547_6; // 1/√2
+    let s = FRAC_1_SQRT_2;
     [
         [Complex64::new(s, 0.0), Complex64::new(s, 0.0)],
         [Complex64::new(s, 0.0), Complex64::new(-s, 0.0)],
@@ -439,6 +450,38 @@ mod tests {
         }
     }
 
+    // --- Effective gamma ---
+
+    #[test]
+    fn effective_gamma_explicit_formula() {
+        let gamma = 0.5_f64;
+        let n = 8;
+        let alpha = 1.5_f64;
+        let lam = spectral_gap(n);
+        assert!(approx_eq_f64(
+            effective_gamma(gamma, n, alpha),
+            gamma * lam / (lam + alpha),
+        ));
+    }
+
+    #[test]
+    fn effective_gamma_zero_in_zero_out() {
+        assert_eq!(effective_gamma(0.0, 12, 1.0), 0.0);
+    }
+
+    #[test]
+    fn effective_gamma_alpha_to_zero_recovers_gamma() {
+        let gamma = 0.7_f64;
+        let eg = effective_gamma(gamma, 12, 1e-12);
+        assert!((eg - gamma).abs() < 1e-6);
+    }
+
+    #[test]
+    #[should_panic]
+    fn effective_gamma_alpha_zero_panics() {
+        let _ = effective_gamma(0.5, 12, 0.0);
+    }
+
     // --- Toroidal Dephasing ---
 
     #[test]
@@ -449,7 +492,31 @@ mod tests {
     }
 
     #[test]
-    fn toroidal_suppresses_noise() {
+    fn toroidal_matches_dephasing_with_effective_gamma() {
+        // Delegation contract: toroidal_dephasing(g, n, a) ≡ dephasing(effective_gamma(g, n, a))
+        for &g in &[0.0, 0.25, 0.5, 0.75, 1.0] {
+            for n in [4, 8, 12, 32] {
+                for &a in &[0.5, 1.0, 2.0] {
+                    let k_t = toroidal_dephasing(g, n, a);
+                    let k_d = dephasing(effective_gamma(g, n, a));
+                    assert_eq!(k_t.len(), k_d.len());
+                    for (kt, kd) in k_t.iter().zip(k_d.iter()) {
+                        for i in 0..2 {
+                            for j in 0..2 {
+                                assert!(approx_eq(kt.0[i][j], kd.0[i][j]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn toroidal_smaller_gap_means_smaller_eff_gamma() {
+        // With this phenomenological mapping, smaller spectral gap (larger n)
+        // produces smaller γ_eff. Note this is a property of the formula, not a
+        // physical claim — see effective_gamma docstring.
         let rho = apply_unitary(&RHO_ZERO, &HADAMARD);
         let rho_plain = apply_channel(&rho, &dephasing(0.5));
         let rho_torus = apply_channel(&rho, &toroidal_dephasing(0.5, 12, 1.0));
@@ -457,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn toroidal_larger_grid_more_suppression() {
+    fn toroidal_larger_grid_smaller_eff_gamma() {
         let k_small = toroidal_dephasing(0.5, 4, 1.0);
         let k_large = toroidal_dephasing(0.5, 32, 1.0);
         let g_small = k_small[1].0[1][1].norm().powi(2);
@@ -466,7 +533,7 @@ mod tests {
     }
 
     #[test]
-    fn toroidal_monotonic_suppression() {
+    fn toroidal_monotonic_in_grid_n() {
         let mut prev_g = 1.0;
         for n in [4, 6, 8, 12, 16, 32, 64] {
             let k = toroidal_dephasing(1.0, n, 1.0);
@@ -477,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn toroidal_known_suppression() {
+    fn toroidal_known_value() {
         let k = toroidal_dephasing(1.0, 4, 1.0);
         let g_eff = k[1].0[1][1].norm().powi(2);
         let l1 = spectral_gap(4);

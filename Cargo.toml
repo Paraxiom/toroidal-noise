@@ -1,10 +1,10 @@
 [package]
 name = "toroidal-noise"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 authors = ["Sylvain Cormier <sylvain@paraxiom.org>"]
 license = "MIT"
-description = "Quantum noise channels with density matrix simulation. Includes toroidal dephasing suppression via spectral gap of cycle graph Laplacians."
+description = "Single-qubit quantum noise channels (dephasing, amplitude damping, depolarizing) with a phenomenological spectral-gap dephasing parameterization on discrete tori."
 homepage = "https://paraxiom.org"
 repository = "https://github.com/Paraxiom/toroidal-noise"
 documentation = "https://docs.rs/toroidal-noise"
